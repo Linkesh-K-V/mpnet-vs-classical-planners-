@@ -39,7 +39,7 @@ BG     = '#1a1a2e'
 PANEL  = '#16213e'
 GRID_C = '#0f3460'
 TEXT   = '#e0e0e0'
-COLORS = {'A*':'#4CAF50', 'RRT':'#FF9800', 'RRT*':'#2196F3', 'MPNet V3':'#E91E63', 'MPNet+RRT*':'#9C27B0', 'MPN-RRT*':'#00BCD4'}
+COLORS = {'A*':'#4CAF50', 'RRT':'#FF9800', 'RRT*':'#2196F3', 'MPNet V3':'#E91E63', 'MPNet V4':'#E91E63', 'MPNet+RRT*':'#9C27B0', 'MPN-RRT*':'#00BCD4'}
 
 # =============================================================================
 #  COLLISION HELPERS  (grid[y][x] convention, x=col, y=row)
@@ -398,7 +398,7 @@ def plan_mpnet_guided_rrtstar(model, grid, start, goal, device, seed=0,
 # =============================================================================
 def load_mpnet(device):
     ck = torch.load(CKPT_PATH, map_location=device, weights_only=False)
-    sd = ck.get('model_state_dict', ck)
+    sd = ck.get('model', ck.get('model_state_dict', ck))
 
     # Auto-detect V3 (512-d global proj) vs V4 (1024-d global proj) from checkpoint weights
     proj_w = sd.get('global_enc.proj.0.weight')
@@ -413,7 +413,7 @@ def load_mpnet(device):
     model.load_state_dict(sd, strict=True); model.eval()
     n = sum(p.numel() for p in model.parameters())
     print(f"    {tag} loaded from {model_file} ({n:,} params)")
-    return model
+    return model, tag
 
 GOAL_THRESH=8.0; MAX_STEPS=200; MAX_STUCK=15
 
@@ -728,8 +728,8 @@ def plot_algorithm_comparison(summaries):
     fig.savefig(os.path.join(OUT_DIR,OUT_ALGO),dpi=150,bbox_inches='tight',facecolor=BG); plt.close(fig)
     print(f"  Saved → {OUT_DIR}/{OUT_ALGO}")
 
-def plot_mpnet_vs_rrtstar(all_summaries):
-    names=['RRT*','MPNet V3','MPNet+RRT*','MPN-RRT*']
+def plot_mpnet_vs_rrtstar(all_summaries, mpnet_tag='MPNet V3'):
+    names=['RRT*',mpnet_tag,'MPNet+RRT*','MPN-RRT*']
     fig=plt.figure(figsize=(17,11),facecolor=BG)
     fig.suptitle('Planner Comparison: RRT* vs MPNet vs Hybrid vs MPN-RRT* (Neural-Guided Sampling)\n'
                  'MPN-RRT* mirrors the approach in: Wang et al., Sensors 2025 (PMC12252450)',
@@ -756,8 +756,8 @@ def plot_mpnet_vs_rrtstar(all_summaries):
     fig.savefig(os.path.join(OUT_DIR,OUT_MPNET),dpi=150,bbox_inches='tight',facecolor=BG); plt.close(fig)
     print(f"  Saved → {OUT_DIR}/{OUT_MPNET}")
 
-def plot_paths(all_results):
-    names=['RRT*','MPNet V3','MPNet+RRT*','MPN-RRT*']
+def plot_paths(all_results, mpnet_tag='MPNet V3'):
+    names=['RRT*',mpnet_tag,'MPNet+RRT*','MPN-RRT*']
     # Prefer queries where all 4 planners succeeded so every legend line appears
     by_query=defaultdict(dict)
     for n in names:
@@ -777,7 +777,7 @@ def plot_paths(all_results):
                 chosen.append(q); seen_maps.add(q[0])
             if len(chosen)==6: break
     if not chosen: print("  No successful RRT* paths found for visualisation."); return
-    styles={'RRT*':('-',1.8,0.85),'MPNet V3':('-',2.8,0.9),'MPNet+RRT*':('--',1.5,0.9),'MPN-RRT*':('-',1.8,0.85)}
+    styles={'RRT*':('-',1.8,0.85),mpnet_tag:('-',2.8,0.9),'MPNet+RRT*':('--',1.5,0.9),'MPN-RRT*':('-',1.8,0.85)}
     fig,axes=plt.subplots(2,3,figsize=(15,10),facecolor=BG)
     fig.suptitle('Path Visualisation — All 4 Planners on Same Maps',color=TEXT,fontsize=12,fontweight='bold')
     for idx,(mid,s,g) in enumerate(chosen):
@@ -884,6 +884,16 @@ def save_results(algo_summaries, mpnet_sum, filepath="evaluation_results.txt"):
 #  Main
 # =============================================================================
 def main():
+    import argparse
+    global CKPT_PATH, OUT_DIR
+    p = argparse.ArgumentParser()
+    p.add_argument('--ckpt', default=CKPT_PATH)
+    p.add_argument('--out-dir', default=OUT_DIR)
+    p.add_argument('--out-txt', default='evaluation_results.txt')
+    args = p.parse_args()
+    CKPT_PATH = args.ckpt
+    OUT_DIR   = args.out_dir
+
     print("="*62)
     print("  Learning-Based Motion Planning — Final Evaluation")
     print("="*62)
@@ -896,7 +906,7 @@ def main():
     print(f"  Maps   : {NUM_MAPS} x {PAIRS} pairs = {NUM_MAPS*PAIRS} queries")
     print(f"  Range  : {min(map_ids)} - {max(map_ids)}  (unseen during training)\n")
     print("  Loading MPNet ...")
-    mpnet=load_mpnet(device)
+    mpnet, mpnet_tag = load_mpnet(device)
 
     # PART 1 – Algorithm Comparison (using embedded planners)
     print("\n"+"─"*62)
@@ -924,11 +934,11 @@ def main():
 
     # PART 2 – MPNet comparisons
     print("\n"+"─"*62)
-    print("  PART 2 — MPNet V3 vs RRT* vs Hybrid vs MPN-RRT*")
+    print(f"  PART 2 — {mpnet_tag} vs RRT* vs Hybrid vs MPN-RRT*")
     print("─"*62)
-    print("\n  [ MPNet V3 ]")
+    print(f"\n  [ {mpnet_tag} ]")
     mpnet_fn = lambda g,s,gl,seed: plan_mpnet(mpnet,g,s,gl,device,seed)
-    mpnet_res = run_eval('MPNet V3', mpnet_fn, map_ids); mpnet_sum = summarize(mpnet_res)
+    mpnet_res = run_eval(mpnet_tag, mpnet_fn, map_ids); mpnet_sum = summarize(mpnet_res)
 
     print("\n  [ MPNet+RRT* Hybrid (sequential fallback) ]")
     hybrid_fn = lambda g,s,gl,seed: plan_hybrid(mpnet,g,s,gl,device,seed)
@@ -938,8 +948,8 @@ def main():
     mpn_fn = lambda g,s,gl,seed: plan_mpnet_guided_rrtstar(mpnet,g,s,gl,device,seed)
     mpn_res = run_eval('MPN-RRT*', mpn_fn, map_ids); mpn_sum = summarize(mpn_res)
 
-    all_summaries = {**algo_summaries, 'MPNet V3': mpnet_sum, 'MPNet+RRT*': hybrid_sum, 'MPN-RRT*': mpn_sum}
-    all_results   = {**algo_results,   'MPNet V3': mpnet_res, 'MPNet+RRT*': hybrid_res, 'MPN-RRT*': mpn_res}
+    all_summaries = {**algo_summaries, mpnet_tag: mpnet_sum, 'MPNet+RRT*': hybrid_sum, 'MPN-RRT*': mpn_sum}
+    all_results   = {**algo_results,   mpnet_tag: mpnet_res, 'MPNet+RRT*': hybrid_res, 'MPN-RRT*': mpn_res}
 
     rrt_t = algo_summaries['RRT*']['avg_time']; rrt_l = algo_summaries['RRT*']['avg_length']
     mpn_t = mpn_sum['avg_time'];                mpn_l = mpn_sum['avg_length']
@@ -948,21 +958,18 @@ def main():
 
     print(f"\n  ── Results ──────────────────────────────────────────")
     print(f"  RRT*        — Success:{algo_summaries['RRT*']['success_rate']:6.1f}%  Len:{rrt_l:6.1f}px  Time:{rrt_t:6.1f}ms")
-    print(f"  MPNet V3    — Success:{mpnet_sum['success_rate']:6.1f}%  Len:{mpnet_sum['avg_length']:6.1f}px  Time:{mpnet_sum['avg_time']:6.1f}ms")
+    print(f"  {mpnet_tag:<11} — Success:{mpnet_sum['success_rate']:6.1f}%  Len:{mpnet_sum['avg_length']:6.1f}px  Time:{mpnet_sum['avg_time']:6.1f}ms")
     print(f"  MPNet+RRT*  — Success:{hybrid_sum['success_rate']:6.1f}%  Len:{hybrid_sum['avg_length']:6.1f}px  Time:{hybrid_sum['avg_time']:6.1f}ms")
     print(f"  MPN-RRT*    — Success:{mpn_sum['success_rate']:6.1f}%  Len:{mpn_l:6.1f}px  Time:{mpn_t:6.1f}ms")
     print(f"\n  MPN-RRT* vs RRT*:  Time {time_reduction:+.1f}%   Path length {len_reduction:+.1f}%")
     print(f"  (Paper reported:   Time -47.8%          Path length -19.8%)")
     print("\n  Generating plots ...")
-    plot_mpnet_vs_rrtstar(all_summaries); plot_paths(all_results)
-    print("\n  Saving results to text file ...")
-    save_results(algo_summaries, mpnet_sum)
+    plot_mpnet_vs_rrtstar(all_summaries, mpnet_tag); plot_paths(all_results, mpnet_tag)
     print("\n"+"="*62)
     print("  Done."); print(f"    {OUT_ALGO}"); print(f"    {OUT_MPNET}"); print(f"    {OUT_PATHS}")
     print("="*62)
 
-    # Additional text file output (identical to previous)
-    out_txt = "evaluation_results.txt"
+    out_txt = args.out_txt
     with open(out_txt, "w", encoding='utf-8') as f:
         f.write("="*62 + "\n")
         f.write("  Learning-Based Motion Planning — Final Evaluation Results\n")
@@ -970,7 +977,7 @@ def main():
         f.write(f"  Device  : {device}\n")
         f.write(f"  Maps    : {NUM_MAPS} x {PAIRS} pairs = {NUM_MAPS*PAIRS} queries\n")
         f.write(f"  Range   : {min(map_ids)} - {max(map_ids)}  (unseen during training)\n")
-        f.write(f"  Model   : {CKPT_PATH}  ({sum(p.numel() for p in mpnet.parameters()):,} params)\n\n")
+        f.write(f"  Model   : {CKPT_PATH} [{mpnet_tag}] ({sum(p.numel() for p in mpnet.parameters()):,} params)\n\n")
 
         f.write("─"*62 + "\n")
         f.write("  PART 1 — Algorithm Comparison (A* vs RRT vs RRT*)\n")
@@ -993,11 +1000,11 @@ def main():
             f.write(f"  {n:<10}  {vals[0]:>11.1f}%  {vals[1]:>11.1f}%  {vals[2]:>11.1f}%\n")
 
         f.write("\n" + "─"*62 + "\n")
-        f.write("  PART 2 — RRT* vs MPNet vs MPNet+RRT* vs MPN-RRT*\n")
+        f.write(f"  PART 2 — RRT* vs {mpnet_tag} vs MPNet+RRT* vs MPN-RRT*\n")
         f.write("─"*62 + "\n")
         f.write(f"  {'Planner':<12}  {'Success':>9}  {'Avg Len':>9}  {'Avg Time':>10}  {'N Success':>10}\n")
         f.write("  " + "-"*58 + "\n")
-        for n in ['RRT*', 'MPNet V3', 'MPNet+RRT*', 'MPN-RRT*']:
+        for n in ['RRT*', mpnet_tag, 'MPNet+RRT*', 'MPN-RRT*']:
             s = all_summaries[n]
             f.write(f"  {n:<12}  {s['success_rate']:>8.1f}%  {s['avg_length']:>8.1f}px"
                     f"  {s['avg_time']:>9.1f}ms  {s['n_success']:>5}/{s['n_total']}\n")
@@ -1005,7 +1012,7 @@ def main():
         f.write("\n  MPNet Difficulty Breakdown:\n")
         f.write(f"  {'Planner':<12}  {'Easy 0-50px':>12}  {'Med 50-80px':>12}  {'Hard 80+px':>12}\n")
         f.write("  " + "-"*54 + "\n")
-        for n in ['RRT*', 'MPNet V3', 'MPNet+RRT*', 'MPN-RRT*']:
+        for n in ['RRT*', mpnet_tag, 'MPNet+RRT*', 'MPN-RRT*']:
             s = all_summaries[n]
             vals=[]
             for lo,hi in bounds:
@@ -1017,7 +1024,7 @@ def main():
         f.write("  Key Findings:\n")
         f.write("  • A* achieves 100% but produces discrete grid paths (not suitable for MPNet training)\n")
         f.write("  • RRT* achieves 100% with smooth continuous paths → chosen as training oracle\n")
-        f.write(f"  • Standalone MPNet achieves {mpnet_sum['success_rate']:.1f}% success (100% collision-free)\n")
+        f.write(f"  • Standalone {mpnet_tag} achieves {mpnet_sum['success_rate']:.1f}% success (100% collision-free)\n")
         f.write(f"  • MPNet+RRT* hybrid fallback achieves {hybrid_sum['success_rate']:.1f}% success in {hybrid_sum['avg_time']:.1f}ms\n")
         f.write(f"  • MPN-RRT* achieves {mpn_sum['success_rate']:.1f}% success and {mpn_sum['avg_length']:.1f}px avg path length\n")
         f.write("="*62 + "\n")

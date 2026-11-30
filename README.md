@@ -60,7 +60,8 @@ During development, multiple experimental snapshots and duplicate folders accumu
     ├── evaluation.py                # Self-contained Part 1 & Part 2 benchmark runner
     ├── compare_all_planner.py       # 4-planner head-to-head comparison script
     ├── benchmark.py                 # Quick planner timing script
-    ├── evaluation_results.txt       # Saved quantitative evaluation summary
+    ├── evaluation_results.txt       # Saved V4 quantitative evaluation summary
+    ├── evaluation_results_v3.txt    # Saved V3 quantitative evaluation summary
     ├── conf/config.yaml             # Original hyperparameter config
     ├── mpnet_training/
     │   ├── dataset.py               # Fast cached-index dataset (.mpnet_index.pkl) + flip aug
@@ -74,13 +75,13 @@ During development, multiple experimental snapshots and duplicate folders accumu
     ├── visualizations/              # Path & IEEE-style planner plots + scripts
     ├── checkpoints/                 # V3 training logs & curves (60 epochs)
     ├── checkpoints_v2/              # V4 training logs & curves (150 epochs)
-    ├── evaluation_results/          # Earlier V3 evaluation plots
-    ├── evaluation_results_1/        # Latest evaluation plots
+    ├── evaluation_results/          # MPNet V3 evaluation plots
+    ├── evaluation_results_1/        # MPNet V4 evaluation plots
     └── archive/
         └── evaluation_o.py          # Early evaluation script
 ```
 
-> **Note on large binaries:** `.pth` model weights (`58–259 MB` each), `.venv/`, and generated `.npy`/`.pt` datasets are excluded via `.gitignore` to stay within GitHub's `100 MB` file limit. Training CSV histories, JSON stats, and PNG figures are tracked directly.
+> **Note on large binaries:** `.pth` model weights (`58–259 MB` each) and generated `.npy`/`.pt` datasets are excluded via `.gitignore` to stay within GitHub's `100 MB` file limit. Training CSV histories, JSON stats, and PNG figures are tracked directly.
 
 ---
 
@@ -90,8 +91,8 @@ During development, multiple experimental snapshots and duplicate folders accumu
 | :--- | :--- | :--- | :--- |
 | **V0 / V1** | [archive/early_prototype_v1](archive/early_prototype_v1/mpnet_training/mpnet_model.py), [archive/mpnet_training_v0](archive/mpnet_training_v0/mpnet_model.py) | 4-block ResNet CNN (`32→64→128→256`, `4×4` pool → `512-d`), 6-input `StateEncoder` (`256-d`), `768→512→256→128→2` MLP (`Sigmoid` output), `4,650,082` params. Warmup + cosine LR, `MAX_PAIRS=6`. | Learned global layout well, but `4×4` pooling compressed `100×100` maps into `25×25 px` cells—walls `1–3 px` away were invisible, causing wall-grazing predictions. |
 | **V2** *(documented in V3 notes)* | — *(superseded)* | Attempted 5 simultaneous changes: curriculum learning, SGDR warm restarts, 2-step head, differentiable clearance loss, and Python-loop cropping. | **Regressed** (`5.41 px` vs `4.95 px` in V1): curriculum transitions caused regressions, SGDR spiked val loss, and Python-loop crops slowed epochs to `277–437 s`. |
-| **V3** | [mpnet_model.py](projects/ml%20project/mpnet_training/mpnet_model.py), [train_mpnet.py](projects/ml%20project/mpnet_training/train_mpnet.py) | **One targeted fix:** Added a **vectorized `21×21` `LocalEncoder`** (`F.grid_sample`, `128-d` embedding) around `(cx, cy)` so `1 px = 1 px` near obstacles. Bounded residual `Tanh` step (`MAX_STEP = 15.0 px`). `4,874,434` params. Trained `60` epochs (`LR_MAX=1e-4`, `dropout=0.10`). | Best val loss `0.04735` (epoch 54), **`4.99 px` avg error**, `91.6%` within `10 px`, `61.0%` within `5 px`. Standalone success: `43.5%` (earlier run) / `53.0%` (latest run). |
-| **V4** | [mpnet_model_v2.py](projects/ml%20project/mpnet_training/mpnet_model_v2.py), [train mpnet 2v.py](projects/ml%20project/mpnet_training/train%20mpnet%202v.py) | Increased `GlobalEncoder` pool from `4×4` (`512-d`) to **`8×8` (`1024-d`)**, added 3 `ResBlock`s to `LocalEncoder` (`256-d`), widened `PlannerHead` (`1536→1024→512→256→2`), trained `150` epochs (`LR_MAX=3e-4`, `dropout=0.15`). | Best val loss **`0.04671`** (epoch 141), **`4.86 px` avg error**, `91.8%` within `10 px`, `62.7%` within `5 px`. |
+| **V3** | [mpnet_model.py](projects/ml%20project/mpnet_training/mpnet_model.py), [train_mpnet.py](projects/ml%20project/mpnet_training/train_mpnet.py) | **One targeted fix:** Added a **vectorized `21×21` `LocalEncoder`** (`F.grid_sample`, `128-d` embedding) around `(cx, cy)` so `1 px = 1 px` near obstacles. Bounded residual `Tanh` step (`MAX_STEP = 15.0 px`). `4,874,434` params. Trained `60` epochs (`LR_MAX=1e-4`, `dropout=0.10`). | Best val loss `0.04735` (epoch 54), **`4.99 px` avg error**, `91.6%` within `10 px`, `61.0%` within `5 px`. **Best closed-loop planner (`79.8%` standalone, `17.0 ms`).** |
+| **V4** | [mpnet_model_v2.py](projects/ml%20project/mpnet_training/mpnet_model_v2.py), [train mpnet 2v.py](projects/ml%20project/mpnet_training/train%20mpnet%202v.py) | Increased `GlobalEncoder` pool from `4×4` (`512-d`) to **`8×8` (`1024-d`)**, added 3 `ResBlock`s to `LocalEncoder` (`256-d`), widened `PlannerHead` (`1536→1024→512→256→2`), `21,618,242` params, trained `150` epochs (`LR_MAX=3e-4`, `dropout=0.15`). | Lower single-step val loss (**`0.04671`** at epoch 141, **`4.86 px`**, `91.8%` `<10 px`), but slightly weaker closed-loop rollout (`78.2%`, `23.2 ms`) than V3. |
 
 ### Training Curves
 
@@ -105,61 +106,64 @@ During development, multiple experimental snapshots and duplicate folders accumu
 
 ## 4. Comparative Study & Benchmark Results
 
-All benchmarks below were measured on **200 unseen `100 × 100` maps × 2 pairs = 400 queries** (`evaluation_results_1/` and `evaluation_results.txt`).
+All benchmarks below were measured on **CUDA (`NVIDIA GeForce RTX 3050 Ti`)** across **200 unseen `100 × 100` maps × 2 pairs = 400 queries** (`map_160009`–`map_171991`), documented in [evaluation_results_v3.txt](projects/ml%20project/evaluation_results_v3.txt) and [evaluation_results.txt](projects/ml%20project/evaluation_results.txt).
 
 ### Part 1 — Classical Planners (`A*` vs `RRT` vs `RRT*`)
 
 | Planner | Type | Success Rate | Easy (`0–50 px`) | Med (`50–80 px`) | Hard (`80+ px`) | Avg Path Length | Avg Time |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **A\*** | Grid Search (8-dir) | **100.0%** (`400/400`) | 100.0% | 100.0% | 100.0% | **63.7 px** | **3.8 ms** |
-| **RRT** | Single-Tree Sampling | **100.0%** (`400/400`) | 100.0% | 100.0% | 100.0% | 80.7 px | 5.5 ms |
-| **RRT\*** (BiRRT*) | Bidirectional Optimal Sampling | **100.0%** (`400/400`) | 100.0% | 100.0% | 100.0% | 67.8 px | 13.5 ms |
+| **A\*** | Grid Search (8-dir) | **99.8%** (`399/400`) | 100.0% | 99.6% | 100.0% | **65.5 px** | 10.3–13.2 ms |
+| **RRT** | Single-Tree Sampling | **100.0%** (`400/400`) | 100.0% | 100.0% | 100.0% | 82.2 px | **7.4–8.7 ms** |
+| **RRT\*** (BiRRT*) | Bidirectional Optimal Sampling | **100.0%** (`400/400`) | 100.0% | 100.0% | 100.0% | 68.6 px | 19.9–23.8 ms |
 
 ![Algorithm Comparison](projects/ml%20project/evaluation_results_1/algorithm_comparison.png)
 
-### Part 2 — Neural & Hybrid Planners (`RRT*` vs `MPNet` vs `MPNet+RRT*` vs `MPN-RRT*`)
+### Part 2 — Neural & Hybrid Planners (`RRT*` vs `MPNet V3` vs `MPNet V4` vs `MPNet+RRT*` vs `MPN-RRT*`)
 
-| Planner | Strategy | Success Rate | Avg Path Length | Avg Time |
-| :--- | :--- | :---: | :---: | :---: |
-| **RRT\*** | Classical Bidirectional RRT* (Oracle) | **100.0%** | 67.8 px | **13.5 ms** |
-| **MPNet** *(standalone, latest)* | Pure neural step-by-step rollout + 16-angle escape | 53.0% (`212/400`) | 174.5 px | 69.5 ms |
-| **MPNet V3** *(standalone, earlier)* | Pure neural rollout (`checkpoints/mpnet_best.pth`) | 43.5% | 199.0 px | 139.8 ms |
-| **MPNet+RRT\*** | Neural rollout with RRT* fallback when stuck | **99.8%** | 144.4 px | 181.1 ms |
-| **MPN-RRT\*** | BiRRT* with 50% MPNet-guided sampling | **100.0%** | **67.6 px** | 4450.9 ms *(1480.9 ms in earlier run)* |
+| Planner | Model / Strategy | Success Rate | Easy / Med / Hard | Avg Path Length | Avg Time |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **RRT\*** | Classical Bidirectional RRT* (Oracle) | **100.0%** (`400/400`) | 100.0% / 100.0% / 100.0% | 68.6 px | 19.9–23.8 ms |
+| **MPNet V3** *(standalone)* | `mpnet_epoch_60.pth` (`4.87M` params) | **79.8%** (`319/400`) | **88.3% / 76.0% / 74.4%** | 120.8 px | **17.0 ms** |
+| **MPNet V4** *(standalone)* | `checkpoints_v2/mpnet_best.pth` (`21.62M` params) | 78.2% (`313/400`) | 85.2% / 79.0% / 51.3% | 121.7 px | 23.2 ms |
+| **MPNet+RRT\* (V3)** | V3 rollout + BiRRT* fallback when stuck | **100.0%** (`400/400`) | 100.0% / 100.0% / 100.0% | 115.7 px | **22.6 ms** |
+| **MPNet+RRT\* (V4)** | V4 rollout + BiRRT* fallback when stuck | **100.0%** (`400/400`) | 100.0% / 100.0% / 100.0% | 117.0 px | 31.4 ms |
+| **MPN-RRT\* (V3)** | BiRRT* with 50% V3-guided sampling | **100.0%** (`400/400`) | 100.0% / 100.0% / 100.0% | **66.5 px** | 371.2 ms |
+| **MPN-RRT\* (V4)** | BiRRT* with 50% V4-guided sampling | **100.0%** (`400/400`) | 100.0% / 100.0% / 100.0% | 67.1 px | 494.9 ms |
 
-**Standalone MPNet Difficulty Breakdown (`evaluation_results.txt`):**
-* **Easy (`0–50 px`):** `67.9%`
-* **Medium (`50–80 px`):** `46.5%`
-* **Hard (`80+ px`):** `31.8%`
-* **Collision Safety:** `100%` of successful MPNet paths are verified collision-free.
+* **Collision Safety:** `100%` of successful paths across all planners are verified collision-free.
+* **Key V3 vs V4 Finding:** Even though V4 has `4.4×` more parameters (`21.6M` vs `4.87M`) and slightly lower one-step validation error (`4.86 px` vs `4.99 px`), **MPNet V3 generalizes noticeably better in closed-loop rollout on Hard `80+ px` maps (`74.4%` vs `51.3%`)** and runs faster (`17.0 ms` vs `23.2 ms`).
 
-| Planner Comparison Summary | Sample Paths on Unseen Maps |
+| MPNet V3 Evaluation | MPNet V3 Paths (All 4 Planners) |
 | :---: | :---: |
-| ![MPNet vs RRT*](projects/ml%20project/evaluation_results_1/mpnet_vs_rrtstar.png) | ![MPNet vs RRT* Paths](projects/ml%20project/evaluation_results_1/mpnet_vs_rrtstar_paths.png) |
+| ![MPNet V3 Summary](projects/ml%20project/evaluation_results/mpnet_vs_rrtstar.png) | ![MPNet V3 Paths](projects/ml%20project/evaluation_results/mpnet_vs_rrtstar_paths.png) |
+
+| MPNet V4 Evaluation | MPNet V4 Paths (All 4 Planners) |
+| :---: | :---: |
+| ![MPNet V4 Summary](projects/ml%20project/evaluation_results_1/mpnet_vs_rrtstar.png) | ![MPNet V4 Paths](projects/ml%20project/evaluation_results_1/mpnet_vs_rrtstar_paths.png) |
 
 ---
 
 ## 5. Which Planner Is Best — and Why?
 
-There is no single winner for every criterion; the comparative study clearly separates the winners by role:
+The comparative study separates the winners clearly by role:
 
 1. **Best Overall Classical Planner on 2D `100×100` Grids: `A*`**
-   * **Why:** Shortest paths (`63.7 px`), fastest runtime (`3.8 ms`), and `100%` deterministic completeness.
-   * **Limitation:** Produces jagged discrete grid-cell steps `(int, int)`, making it unsuitable as a continuous waypoint oracle for MPNet and impractical in high-dimensional continuous configuration spaces.
+   * **Why:** Shortest paths (`65.5 px`) with near-complete deterministic success (`99.8%`).
+   * **Limitation:** Produces jagged discrete grid-cell tuples `(int, int)`, making it unsuitable as a continuous waypoint oracle for MPNet and impractical in high-dimensional continuous configuration spaces.
 
 2. **Best Training Oracle & Best Practical Continuous Planner: `RRT*` (BiRRT\*)**
-   * **Why:** Achieves `100.0%` success with smooth, near-optimal continuous `(x, y)` paths (`67.8 px`, only `4.1 px` longer than grid A* and `12.9 px` shorter than RRT) in just `13.5 ms`.
-   * **Why it beats RRT:** RRT is faster (`5.5 ms`) but wanders (`80.7 px` avg length). RRT* rewires neighbors to converge toward optimal paths, giving MPNet clean demonstrations to imitate.
+   * **Why:** Achieves `100.0%` success with smooth, near-optimal continuous `(x, y)` paths (`68.6 px`, only `3.1 px` longer than grid A* and `13.6 px` shorter than RRT) in `~20–24 ms`.
+   * **Why it beats RRT:** RRT is faster (`7.4–8.7 ms`) but wanders (`82.2 px` avg length). RRT* rewires neighbors to converge toward optimal paths, giving MPNet clean demonstrations to imitate.
 
-3. **Best Path Quality Among Neural/Hybrid Approaches: `MPN-RRT*`**
-   * **Why:** Combines BiRRT*'s asymptotic optimality and completeness (`100.0%` success) with MPNet's learned spatial heuristic (`50%` biased sampling), achieving the **shortest continuous average path length (`67.6 px`)**.
-   * **Trade-off:** Calling a 4.87M-parameter CNN inside the inner tree-extension loop adds heavy per-iteration neural inference overhead (`~1.48s–4.45s`), making it **110×–330× slower** than pure NumPy BiRRT* (`13.5 ms`) on small `100×100` maps. Neural guidance only pays off in much harder/higher-dimensional spaces where classical sampling needs thousands of failed samples.
+3. **Best Neural Architecture: `MPNet V3` (`4.87M` params) over `MPNet V4` (`21.62M` params)**
+   * **Why:** **V3 achieves higher standalone success (`79.8%` vs `78.2%`), massively better Hard-map rollout (`74.4%` vs `51.3%`), faster inference (`17.0 ms` vs `23.2 ms` — actually faster than BiRRT*'s `19.9 ms`!), and shorter MPN-RRT\* paths (`66.5 px` vs `67.1 px`).** Adding `4.4×` more parameters in V4 reduced single-step Huber loss slightly (`4.86 px` vs `4.99 px`) at the expense of long-horizon rollout generalization and latency.
 
-4. **Best Neural+Classical Reliability Compromise: `MPNet+RRT*` (Hybrid Fallback)**
-   * **Why:** Uses fast greedy MPNet rollouts first and only invokes RRT* from the stalled state if MPNet gets blocked, boosting success from **`53.0%` → `99.8%`** while avoiding calling the CNN inside every RRT* rewiring iteration (`181.1 ms` vs `4450.9 ms`).
+4. **Best Path Quality Overall: `MPN-RRT* (V3)`**
+   * **Why:** Combines BiRRT*'s optimality and completeness (`100.0%` success) with MPNet V3's learned spatial heuristic (`50%` biased sampling), achieving the **shortest continuous average path length (`66.5 px`, `3.0%` shorter than classical RRT\*)**.
+   * **Trade-off:** Calling a CNN inside the inner tree-extension loop adds per-iteration inference overhead (`371.2 ms` vs `19.9 ms` for pure NumPy BiRRT*) on small `100×100` maps. Neural guidance pays off most in higher-dimensional spaces where classical sampling requires thousands of failed samples.
 
-5. **Why Standalone `MPNet` (`53.0%`) Is Not Enough Alone:**
-   * One-step supervised imitation learns single-step accuracy well (`91.8%` within `10 px`, `4.86 px` avg error), **but autoregressive multi-step rollout compounds small errors**. On `80+ px` maps with dense random obstacles (`15%` pixel clutter), greedy step prediction gets trapped in local dead-ends (`31.8%` Hard success) because a feedforward network has no tree/graph backtracking—which is precisely why classic MPNet literature pairs the network with a classical replanner/fallback.
+5. **Best Neural+Classical Reliability Compromise: `MPNet+RRT* (V3)`**
+   * **Why:** Runs fast greedy MPNet V3 rollout (`17.0 ms`) first and invokes BiRRT* only on the `~20%` of queries where MPNet gets stuck, achieving **`100.0%` success in `22.6 ms`** (nearly matching pure RRT* speed while resolving all standalone dead-ends).
 
 ---
 
@@ -312,13 +316,13 @@ ALGORITHM Plan_MPNet(model, grid, start, goal, max_steps=200, max_stuck=15):
 * **Normalization Convention:**
   * Every coordinate fed into `MPNet` is divided by `MAP_SIZE = 100.0`: `[cx/100, cy/100, gx/100, gy/100, (gx-cx)/100, (gy-cy)/100]`.
   * `extract_crop` pads boundaries with `1.0` (obstacle) so the robot avoids leaving the map.
-* **The `evaluation.py` V3 vs V4 Bug (Fixed):**
-  * Previously, `evaluation.py` pointed `CKPT_PATH` to `checkpoints_v2/mpnet_best.pth` (V4) while hardcoding `mpnet_model.py` (V3) with `strict=False`.
-  * `load_mpnet()` in [evaluation.py](projects/ml%20project/evaluation.py) now inspects `global_enc.proj.0.weight.shape[0]` (`512` → `mpnet_model.py` V3, `1024` → `mpnet_model_v2.py` V4) and enforces `strict=True`.
+* **The `evaluation.py` Weight-Loading & V3/V4 Bugs (Fixed):**
+  * Checkpoints store weights under `ck['model']` (not `ck['model_state_dict']`). Previously, `evaluation.py` used `ck.get('model_state_dict', ck)` with `strict=False`, which silently evaluated random untrained weights (`~43–53%`) and mismatched V3/V4 architectures. Fixing this to read `ck['model']` with `strict=True` and auto-detect `512` (V3) vs `1024` (V4) jumped standalone MPNet to **`79.8%` (V3)** / **`78.2%` (V4)**.
+  * Note: `checkpoints/mpnet_best.pth` had been overwritten at epoch 0 by an aborted rerun; the converged 60-epoch V3 weights are in **`checkpoints/mpnet_epoch_60.pth`**.
 * **Dataset & Weights on GitHub:**
-  * `.pth` weights and `data/` (`.npy` maps + `.pt` samples) are gitignored because `172,000` maps and `259 MB` checkpoints exceed GitHub limits. Keep local backups of `checkpoints_v2/mpnet_best.pth` and `checkpoints/mpnet_best.pth`.
-* **Cross-OS Virtual Environment Note:**
-  * `projects/ml project/.venv` was created on Windows (`Scripts/python.exe`). On Linux, create a fresh venv using `python3 -m venv .venv` and `pip install -r requirements.txt`.
+  * `.pth` weights and `data/` (`.npy` maps + `.pt` samples) are gitignored because `172,000` maps and `259 MB` checkpoints exceed GitHub limits. Keep local backups of `checkpoints_v2/mpnet_best.pth` and `checkpoints/mpnet_epoch_60.pth`.
+* **Python Environment:**
+  * Uses the system/user Linux Python (`torch`, `numpy`, `matplotlib`, `pyyaml`) without an extra virtualenv.
 * **Data Split Boundary:**
   * Maps `0–159,999` are for training/validation (`85/15` split); maps **`160,000–171,999`** are reserved unseen test maps used during evaluation.
 
@@ -327,21 +331,20 @@ ALGORITHM Plan_MPNet(model, grid, start, goal, max_steps=200, max_stuck=15):
 ## 8. Setup & Usage
 
 ```bash
-# 1. Create a fresh Python environment (Linux/macOS)
-python3 -m venv .venv
-source .venv/bin/activate
+# 1. Install dependencies (or use a virtualenv if preferred)
 pip install -r requirements.txt
 
 # 2. Generate maps & RRT* training samples (run inside "projects/ml project")
 cd "projects/ml project"
-python data_generation/generate_maps.py
-python data_generation/generate_rrtstar_dataset.py
+python3 data_generation/generate_maps.py
+python3 data_generation/generate_rrtstar_dataset.py
 
 # 3. Train MPNet V3 (60 epochs) or V4 (150 epochs)
-python mpnet_training/train_mpnet.py
+python3 mpnet_training/train_mpnet.py
 # or:
-python "mpnet_training/train mpnet 2v.py"
+python3 "mpnet_training/train mpnet 2v.py"
 
-# 4. Run full comparative evaluation (A*, RRT, RRT*, MPNet, MPNet+RRT*, MPN-RRT*)
-python evaluation.py
+# 4. Run comparative evaluation for V3 and V4 (auto-detects architecture)
+python3 evaluation.py --ckpt checkpoints/mpnet_epoch_60.pth --out-dir evaluation_results --out-txt evaluation_results_v3.txt
+python3 evaluation.py --ckpt checkpoints_v2/mpnet_best.pth --out-dir evaluation_results_1 --out-txt evaluation_results.txt
 ```
