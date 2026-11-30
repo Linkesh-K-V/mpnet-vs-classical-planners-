@@ -1,0 +1,11 @@
+{
+  "total_maps": 172000,
+  "maps_processed": 6999,
+  "pairs_per_map": 4,
+  "total_saved": 27996,
+  "total_failed": 0,
+  "total_skipped": 0,
+  "total_errors": 0,
+  "elapsed_s": 1157.1,
+  "samples_per_sec": 24.19
+}

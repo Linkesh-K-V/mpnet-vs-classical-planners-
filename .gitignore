@@ -1,0 +1,25 @@
+# Virtual environments & Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Large model weights (>100 MB exceeds GitHub file size limit)
+*.pth
+*.pt
+*.onnx
+*.pkl
+
+# Generated map & trajectory datasets
+data/maps/
+data/**/samples*/
+data/**/final_samples/
+*.npy
+*.jsonl
+
+# OS / IDE clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
