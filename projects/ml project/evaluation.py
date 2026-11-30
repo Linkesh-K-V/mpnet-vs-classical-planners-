@@ -758,30 +758,44 @@ def plot_mpnet_vs_rrtstar(all_summaries):
 
 def plot_paths(all_results):
     names=['RRT*','MPNet V3','MPNet+RRT*','MPN-RRT*']
-    ref_by_map=defaultdict(list)
-    for r in all_results['RRT*']:
-        if r['success']: ref_by_map[r['map_id']].append(r)
-    sample_maps=list(ref_by_map.keys())[:6]
-    if not sample_maps: print("  No successful RRT* paths found for visualisation."); return
+    # Prefer queries where all 4 planners succeeded so every legend line appears
+    by_query=defaultdict(dict)
+    for n in names:
+        for r in all_results[n]:
+            if r['success']:
+                by_query[(r['map_id'], r['start'], r['goal'])][n]=r
+    complete=[q for q, d in by_query.items() if len(d)==len(names)]
+    chosen=[]
+    seen_maps=set()
+    for q in complete:
+        if q[0] not in seen_maps:
+            chosen.append(q); seen_maps.add(q[0])
+        if len(chosen)==6: break
+    if len(chosen)<6:
+        for q, d in by_query.items():
+            if 'RRT*' in d and q[0] not in seen_maps:
+                chosen.append(q); seen_maps.add(q[0])
+            if len(chosen)==6: break
+    if not chosen: print("  No successful RRT* paths found for visualisation."); return
+    styles={'RRT*':('-',1.8,0.85),'MPNet V3':('-',2.8,0.9),'MPNet+RRT*':('--',1.5,0.9),'MPN-RRT*':('-',1.8,0.85)}
     fig,axes=plt.subplots(2,3,figsize=(15,10),facecolor=BG)
     fig.suptitle('Path Visualisation — All 4 Planners on Same Maps',color=TEXT,fontsize=12,fontweight='bold')
-    for idx,mid in enumerate(sample_maps):
+    for idx,(mid,s,g) in enumerate(chosen):
         ax=axes[idx//3][idx%3]; ax.set_facecolor('#0a0a14')
         ax.tick_params(colors=TEXT,labelsize=7)
         for sp in ax.spines.values(): sp.set_color(GRID_C)
         grid=load_map(mid)
         ax.imshow(np.stack([grid.astype(np.uint8)*180]*3,-1),origin='upper',extent=[0,100,100,0])
-        ref_r=ref_by_map[mid][0]; s,g=ref_r['start'],ref_r['goal']
         for n in names:
-            matches=[r for r in all_results[n] if r['map_id']==mid and r['start']==s and r['goal']==g and r['success']]
-            if matches:
-                pts=matches[0]['path']
-                ax.plot([p[0] for p in pts],[p[1] for p in pts],'-',color=COLORS[n],lw=1.8,alpha=0.85,label=n)
+            r=by_query[(mid,s,g)].get(n)
+            if r is not None:
+                pts=r['path']; ls,lw,al=styles[n]
+                ax.plot([p[0] for p in pts],[p[1] for p in pts],ls,color=COLORS[n],lw=lw,alpha=al,label=n)
         ax.scatter(*s,s=80,c='cyan',marker='s',zorder=10)
         ax.scatter(*g,s=80,c='gold',marker='*',zorder=10)
         ax.set_title(f"Map {mid}  |  {math.hypot(g[0]-s[0],g[1]-s[1]):.0f}px",color=TEXT,fontsize=8)
         ax.set_xlim(0,100); ax.set_ylim(100,0)
-    handles=[Line2D([0],[0],color=COLORS[n],lw=2,label=n) for n in names]
+    handles=[Line2D([0],[0],color=COLORS[n],lw=styles[n][1],ls=styles[n][0],label=n) for n in names]
     handles+=[Line2D([0],[0],marker='s',color='w',markerfacecolor='cyan',markersize=7,label='Start',linestyle='None'),
               Line2D([0],[0],marker='*',color='w',markerfacecolor='gold',markersize=10,label='Goal',linestyle='None')]
     fig.legend(handles=handles,loc='lower center',ncol=len(handles),facecolor=PANEL,edgecolor=GRID_C,labelcolor=TEXT,fontsize=9,bbox_to_anchor=(0.5,0.01))
