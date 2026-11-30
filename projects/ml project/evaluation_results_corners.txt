@@ -1,0 +1,51 @@
+==============================================================
+  Learning-Based Motion Planning — Final Evaluation Results
+==============================================================
+
+  Device  : cuda
+  Maps    : 200 x 2 pairs = 400 queries
+  Range   : 160009 - 171991  (unseen during training)
+  Model   : checkpoints/mpnet_epoch_60.pth [MPNet V3] (4,874,434 params)
+
+──────────────────────────────────────────────────────────────
+  PART 1 — Algorithm Comparison (A* vs RRT vs RRT*)
+──────────────────────────────────────────────────────────────
+  Planner       Success    Avg Len    Avg Time   N Success
+  --------------------------------------------------------
+  A*             100.0%     144.5px       50.6ms    400/400
+  RRT             99.2%     164.5px       19.1ms    397/400
+  RRT*           100.0%     147.6px       25.9ms    400/400
+
+  Difficulty Breakdown:
+  Planner      Easy 0-50px   Med 50-80px    Hard 80+px
+  ----------------------------------------------------
+  A*                  0.0%          0.0%        100.0%
+  RRT                 0.0%          0.0%         99.2%
+  RRT*                0.0%          0.0%        100.0%
+
+──────────────────────────────────────────────────────────────
+  PART 2 — RRT* vs MPNet V3 vs MPNet+RRT* vs MPN-RRT*
+──────────────────────────────────────────────────────────────
+  Planner         Success    Avg Len    Avg Time   N Success
+  ----------------------------------------------------------
+  RRT*             100.0%     147.6px       25.9ms    400/400
+  MPNet V3          35.0%     230.7px       31.1ms    140/400
+  MPNet+RRT*        99.8%     202.4px       50.0ms    399/400
+  MPN-RRT*         100.0%     144.3px      477.3ms    400/400
+
+  MPNet Difficulty Breakdown:
+  Planner        Easy 0-50px   Med 50-80px    Hard 80+px
+  ------------------------------------------------------
+  RRT*                  0.0%          0.0%        100.0%
+  MPNet V3              0.0%          0.0%         35.0%
+  MPNet+RRT*            0.0%          0.0%         99.8%
+  MPN-RRT*              0.0%          0.0%        100.0%
+
+==============================================================
+  Key Findings:
+  • A* achieves 100% but produces discrete grid paths (not suitable for MPNet training)
+  • RRT* achieves 100% with smooth continuous paths → chosen as training oracle
+  • Standalone MPNet V3 achieves 35.0% success (100% collision-free)
+  • MPNet+RRT* hybrid fallback achieves 99.8% success in 50.0ms
+  • MPN-RRT* achieves 100.0% success and 144.3px avg path length
+==============================================================

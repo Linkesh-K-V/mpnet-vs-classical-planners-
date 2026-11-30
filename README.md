@@ -62,6 +62,7 @@ During development, multiple experimental snapshots and duplicate folders accumu
     ├── benchmark.py                 # Quick planner timing script
     ├── evaluation_results.txt       # Saved V4 quantitative evaluation summary
     ├── evaluation_results_v3.txt    # Saved V3 quantitative evaluation summary
+    ├── evaluation_results_corners.txt # Saved diagonal corner stress-test summary (V3)
     ├── conf/config.yaml             # Original hyperparameter config
     ├── mpnet_training/
     │   ├── dataset.py               # Fast cached-index dataset (.mpnet_index.pkl) + flip aug
@@ -77,6 +78,7 @@ During development, multiple experimental snapshots and duplicate folders accumu
     ├── checkpoints_v2/              # V4 training logs & curves (150 epochs)
     ├── evaluation_results/          # MPNet V3 evaluation plots
     ├── evaluation_results_1/        # MPNet V4 evaluation plots
+    ├── evaluation_results_corners/  # Diagonal opposite-corner plots (V3)
     └── archive/
         └── evaluation_o.py          # Early evaluation script
 ```
@@ -140,6 +142,25 @@ All benchmarks below were measured on **CUDA (`NVIDIA GeForce RTX 3050 Ti`)** ac
 | MPNet V4 Evaluation | MPNet V4 Paths (All 4 Planners) |
 | :---: | :---: |
 | ![MPNet V4 Summary](projects/ml%20project/evaluation_results_1/mpnet_vs_rrtstar.png) | ![MPNet V4 Paths](projects/ml%20project/evaluation_results_1/mpnet_vs_rrtstar_paths.png) |
+
+### Part 3 — Diagonal Opposite-Corner Stress Test (`--corners`)
+
+Every generated map clears a `6×6` free zone at all 4 corners (`CORNER_CLEAR = 6`). Testing start–goal pairs at the **diagonal opposite corners** `(3, 3) → (96, 96)` and `(96, 3) → (3, 96)` (`131.5 px` straight-line distance across `200` maps = `400` Hard queries, [evaluation_results_corners.txt](projects/ml%20project/evaluation_results_corners.txt)):
+
+| Planner | Success Rate | Avg Path Length | Avg Time |
+| :--- | :---: | :---: | :---: |
+| **A\*** | **100.0%** (`400/400`) | 144.5 px | 50.6 ms |
+| **RRT** | 99.2% (`397/400`) | 164.5 px | **19.1 ms** |
+| **RRT\*** (BiRRT*) | **100.0%** (`400/400`) | 147.6 px | 25.9 ms |
+| **MPNet V3** *(standalone)* | 35.0% (`140/400`) | 230.7 px | 31.1 ms |
+| **MPNet+RRT\* (V3)** | **99.8%** (`399/400`) | 202.4 px | 50.0 ms |
+| **MPN-RRT\* (V3)** | **100.0%** (`400/400`) | **144.3 px** | 477.3 ms |
+
+* **Why standalone MPNet drops from `79.8%` to `35.0%`:** Training pairs used `MARGIN = 8` (`[8..91]`), so MPNet never trained on `0..6` corner coordinates, and `131.5 px` diagonal rollouts compound multi-step errors. **MPNet+RRT\*** recovers to `99.8%` in `50.0 ms`, and **MPN-RRT\*** achieves the shortest continuous path (`144.3 px`, even slightly shorter than `A*` at `144.5 px` and `RRT*` at `147.6 px`).
+
+| Corner Stress-Test Summary | Corner-to-Corner Paths (All 4 Planners) |
+| :---: | :---: |
+| ![Corner Summary](projects/ml%20project/evaluation_results_corners/mpnet_vs_rrtstar.png) | ![Corner Paths](projects/ml%20project/evaluation_results_corners/mpnet_vs_rrtstar_paths.png) |
 
 ---
 
@@ -344,7 +365,8 @@ python3 mpnet_training/train_mpnet.py
 # or:
 python3 "mpnet_training/train mpnet 2v.py"
 
-# 4. Run comparative evaluation for V3 and V4 (auto-detects architecture)
+# 4. Run comparative evaluation for V3, V4, and diagonal opposite corners (auto-detects architecture)
 python3 evaluation.py --ckpt checkpoints/mpnet_epoch_60.pth --out-dir evaluation_results --out-txt evaluation_results_v3.txt
 python3 evaluation.py --ckpt checkpoints_v2/mpnet_best.pth --out-dir evaluation_results_1 --out-txt evaluation_results.txt
+python3 evaluation.py --corners --ckpt checkpoints/mpnet_epoch_60.pth --out-dir evaluation_results_corners --out-txt evaluation_results_corners.txt
 ```

@@ -604,7 +604,9 @@ def plan_mpn_rrtstar(model, grid, start, goal, device, seed=0,
 # =============================================================================
 #  Helper functions for evaluation (unchanged)
 # =============================================================================
-def get_pairs(grid, n, seed):
+def get_pairs(grid, n, seed, corners=False):
+    if corners:
+        return [((3, 3), (96, 96)), ((96, 3), (3, 96))][:n]
     H,W=grid.shape; margin=8; rng=random.Random(seed)
     free=[(x,y) for y in range(margin,H-margin) for x in range(margin,W-margin) if grid[y,x]==0]
     if len(free)<2: return []
@@ -617,10 +619,10 @@ def get_pairs(grid, n, seed):
 def load_map(mid):
     return np.load(os.path.join(MAPS_DIR, f"map_{mid}.npy"))
 
-def run_eval(name, plan_fn, map_ids):
+def run_eval(name, plan_fn, map_ids, corners=False):
     results=[]; rng=random.Random(SEED); total=len(map_ids)*PAIRS
     for i,mid in enumerate(map_ids):
-        grid=load_map(mid); pairs=get_pairs(grid,PAIRS,seed=SEED+mid)
+        grid=load_map(mid); pairs=get_pairs(grid,PAIRS,seed=SEED+mid,corners=corners)
         for (s,g) in pairs:
             seed_=rng.randint(0,99999); t0=time.perf_counter()
             raw=plan_fn(grid,s,g,seed_); dt=(time.perf_counter()-t0)*1000
@@ -890,6 +892,7 @@ def main():
     p.add_argument('--ckpt', default=CKPT_PATH)
     p.add_argument('--out-dir', default=OUT_DIR)
     p.add_argument('--out-txt', default='evaluation_results.txt')
+    p.add_argument('--corners', action='store_true', help='Use diagonal opposite corners (3,3)->(96,96) and (96,3)->(3,96)')
     args = p.parse_args()
     CKPT_PATH = args.ckpt
     OUT_DIR   = args.out_dir
@@ -903,7 +906,7 @@ def main():
     print(f"  Device : {device}")
     rng=random.Random(SEED); all_ids=list(range(MAP_START,MAP_START+12000))
     map_ids=sorted(rng.sample(all_ids,NUM_MAPS))
-    print(f"  Maps   : {NUM_MAPS} x {PAIRS} pairs = {NUM_MAPS*PAIRS} queries")
+    print(f"  Maps   : {NUM_MAPS} x {PAIRS} pairs = {NUM_MAPS*PAIRS} queries" + (" [CORNERS]" if args.corners else ""))
     print(f"  Range  : {min(map_ids)} - {max(map_ids)}  (unseen during training)\n")
     print("  Loading MPNet ...")
     mpnet, mpnet_tag = load_mpnet(device)
@@ -920,7 +923,7 @@ def main():
     algo_summaries = {}; algo_results = {}
     for name, fn in algo_planners.items():
         print(f"\n  [ {name} ]")
-        res = run_eval(name, fn, map_ids)
+        res = run_eval(name, fn, map_ids, corners=args.corners)
         s = summarize(res)
         algo_results[name] = res
         algo_summaries[name] = s
@@ -938,15 +941,15 @@ def main():
     print("─"*62)
     print(f"\n  [ {mpnet_tag} ]")
     mpnet_fn = lambda g,s,gl,seed: plan_mpnet(mpnet,g,s,gl,device,seed)
-    mpnet_res = run_eval(mpnet_tag, mpnet_fn, map_ids); mpnet_sum = summarize(mpnet_res)
+    mpnet_res = run_eval(mpnet_tag, mpnet_fn, map_ids, corners=args.corners); mpnet_sum = summarize(mpnet_res)
 
     print("\n  [ MPNet+RRT* Hybrid (sequential fallback) ]")
     hybrid_fn = lambda g,s,gl,seed: plan_hybrid(mpnet,g,s,gl,device,seed)
-    hybrid_res = run_eval('MPNet+RRT*', hybrid_fn, map_ids); hybrid_sum = summarize(hybrid_res)
+    hybrid_res = run_eval('MPNet+RRT*', hybrid_fn, map_ids, corners=args.corners); hybrid_sum = summarize(hybrid_res)
 
     print("\n  [ MPN-RRT* (MPNet-guided RRT* sampling — 2025 paper approach) ]")
     mpn_fn = lambda g,s,gl,seed: plan_mpnet_guided_rrtstar(mpnet,g,s,gl,device,seed)
-    mpn_res = run_eval('MPN-RRT*', mpn_fn, map_ids); mpn_sum = summarize(mpn_res)
+    mpn_res = run_eval('MPN-RRT*', mpn_fn, map_ids, corners=args.corners); mpn_sum = summarize(mpn_res)
 
     all_summaries = {**algo_summaries, mpnet_tag: mpnet_sum, 'MPNet+RRT*': hybrid_sum, 'MPN-RRT*': mpn_sum}
     all_results   = {**algo_results,   mpnet_tag: mpnet_res, 'MPNet+RRT*': hybrid_res, 'MPN-RRT*': mpn_res}
